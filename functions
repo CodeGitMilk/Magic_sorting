@@ -1,0 +1,144 @@
+
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu("MTG Tools")
+    .addItem("Update Available Count", "updateAvailableCount")
+    .addItem("Generate Missing Cards Report", "generateMissingCardsReport")
+    .addItem("Generate Unlisted Cards Report", "generateUnlistedCardsReport")
+    .addItem("Merge Duplicate Cards", "mergeInventory")
+
+    
+    .addToUi();
+}
+
+
+function updateAvailableCount() {
+  const inventorySheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Inventory");
+  const allSheets = SpreadsheetApp.getActiveSpreadsheet().getSheets();
+  const inventoryLastRow = inventorySheet.getLastRow();
+  
+  let deckSheetNames = [];
+
+  // Identify deck sheet names
+  allSheets.forEach(sheet => {
+    const name = sheet.getName();
+    if (name !== "Inventory" && name !== "Missing Cards" && name !== "Unlisted Cards") {
+      deckSheetNames.push(name);
+    }
+  });
+
+  // Update formulas in Column C
+  for (let i = 2; i <= inventoryLastRow; i++) {
+    const rowRef = i;
+    let formula = `=A${rowRef}`;
+
+    deckSheetNames.forEach(deckName => {
+      const safeName = deckName.includes(" ") ? `'${deckName}'` : deckName;
+      formula += ` - SUMIF(INDIRECT("${safeName}!B:B"), B${rowRef}, INDIRECT("${safeName}!A:A"))`;
+    });
+
+    inventorySheet.getRange(i, 3).setFormula(formula);
+  }
+
+  SpreadsheetApp.getUi().alert("Available Count updated!");
+}
+
+function generateMissingCardsReport() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const inventory = ss.getSheetByName("Inventory");
+  const missingSheetName = "Missing Cards";
+  
+  // Delete old report
+  const existing = ss.getSheetByName(missingSheetName);
+  if (existing) ss.deleteSheet(existing);
+  
+  const report = ss.insertSheet(missingSheetName);
+  report.appendRow(["Count", "Card Name", "Available Count"]);
+
+  const data = inventory.getRange("A2:C" + inventory.getLastRow()).getValues();
+  data.forEach(row => {
+    if (row[2] < 0) {
+      report.appendRow(row);
+    }
+  });
+
+  SpreadsheetApp.getUi().alert("Missing Cards report created!");
+}
+
+function generateUnlistedCardsReport() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const inventory = ss.getSheetByName("Inventory");
+  const unlistedSheetName = "Unlisted Cards";
+
+  const inventoryData = inventory.getRange("B2:B" + inventory.getLastRow()).getValues().flat();
+  const inventorySet = new Set(inventoryData.map(name => name.trim().toLowerCase()));
+
+  const deckSheets = ss.getSheets().filter(sheet =>
+    !["Inventory", "Missing Cards", "Unlisted Cards"].includes(sheet.getName())
+  );
+
+  const unlisted = [];
+
+  deckSheets.forEach(sheet => {
+    const deckName = sheet.getName();
+    const deckData = sheet.getRange("A2:B" + sheet.getLastRow()).getValues();
+    deckData.forEach(([count, name]) => {
+      if (name && !inventorySet.has(name.trim().toLowerCase())) {
+        unlisted.push([name, count, deckName]);
+      }
+    });
+  });
+
+  // Delete old report
+  const existing = ss.getSheetByName(unlistedSheetName);
+  if (existing) ss.deleteSheet(existing);
+  
+  const report = ss.insertSheet(unlistedSheetName);
+  report.appendRow(["Card Name", "Count", "Deck"]);
+  unlisted.forEach(row => report.appendRow(row));
+
+  SpreadsheetApp.getUi().alert("Unlisted Cards report created!");
+}
+
+function mergeInventory() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Inventory");
+  const range = sheet.getRange("A2:B" + sheet.getLastRow());
+  const data = range.getValues();
+
+  const map = new Map();
+
+  for (const row of data) {
+    const count = parseInt(row[0], 10);
+    const name = (row[1] || "").toString().trim().toLowerCase();
+
+    if (!name || isNaN(count)) continue;
+
+    if (map.has(name)) {
+      map.set(name, map.get(name) + count);
+    } else {
+      map.set(name, count);
+    }
+  }
+
+  // Clear original range
+  range.clearContent();
+
+  // Write merged results starting back at A2
+  const result = Array.from(map.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([name, count]) => [count, capitalize(name)]);
+
+  if (result.length > 0) {
+    sheet.getRange(2, 1, result.length, 2).setValues(result);
+    SpreadsheetApp.getUi().alert("Inventory merged successfully.");
+  } else {
+    SpreadsheetApp.getUi().alert("No valid data to merge.");
+  }
+}
+
+function capitalize(text) {
+  return text
+    .split(" ")
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
